@@ -135,6 +135,8 @@ class WebKitCacheRecordsTest(unittest.TestCase):
         files = self.cache('Data/Application/ONE', b'')
         rows, _ = self.run_artifact([files[0].parent, *files])
         self.assertEqual([row['File'] for row in rows], ['RECORD'])
+        self.assertEqual(rows[0]['Salt'], '3132333435363738')
+        self.assertEqual(rows[0]['URI'], '')
 
     def test_truncated_metadata_leaves_fallback_fields_blank(self):
         files = self.cache('Data/Application/ONE', _record(b'12345678', meta_over=1, header_count=101))

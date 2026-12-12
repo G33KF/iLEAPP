@@ -196,6 +196,7 @@ def webkit_cache_records(context):
             'Application GUID': app_guid,
             'Records GUID': records_guid,
             'File': os.path.basename(file_found),
+            'Salt': salts_by_folder.get(version_dir(file_found), b'').hex(),
             'Full File Path': context.get_relative_path(file_found)
         }
         try:
@@ -204,7 +205,6 @@ def webkit_cache_records(context):
                 file_data['Partition'], file_data['Partition Flag'] = read_vf(f)
                 file_data['Type'], file_data['Type Flag'] = read_vf(f)
                 file_data['URI'], file_data['URI Flag'] = read_vf(f)
-                file_data['Salt'] = salts_by_folder.get(version_dir(file_found), b'').hex()
                 file_data['Marker'] = struct.unpack('<i', f.read(4))[0]
                 file_data['Filename'] = f.read(20).hex()
                 file_data['Foldername'] = f.read(20).hex()
