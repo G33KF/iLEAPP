@@ -114,11 +114,11 @@ __artifacts_v2__ = {
     "weatherDataLocations": {
         "name": "Weather - Cached Locations",
         "description": "Rows of the locationInfo and currentWeather tables in the Weather app's "
-                       "weather-data.db: the row id as stored, the two numbers it starts with, and "
+                       "weather-data.db: the stored location key, its coordinates when recognized, and "
                        "the modified and expires times. The description rests on the table names only.",
         "author": "@G33KF, Claude",
         "creation_date": "2026-11-27",
-        "last_update_date": "2026-12-10",
+        "last_update_date": "2026-12-12",
         "requirements": "none",
         "category": "Locations & Maps",
         "notes": "No Apple documentation of the Weather app's stores was found, so the table and "
@@ -128,10 +128,12 @@ __artifacts_v2__ = {
                  "iphone11_ios17 each of the 8 rows has its modified time before its expires time, "
                  "the modified times fall within three days of each other, and the currentWeather "
                  "row expires 5 minutes after it was modified. A missing "
-                 "or non-positive time shows as blank. ID is the id column as stored. Latitude and "
-                 "Longitude are the first two comma-separated numbers of the id; reading them as a "
-                 "coordinate pair rests on a data pattern, not on a source, and an id that does not "
-                 "start with two numbers gives none. The ids held three decimals on iphone11_ios17. "
+                 "or non-positive time shows as blank. ID is the id column as stored. On iphone11_ios17 the first two "
+                 "comma-separated numbers in the ID have three decimal places. On the two iOS 26 samples "
+                 "below, those numbers match the latitude and longitude columns. The older languageLocationID "
+                 "format separates latitude and longitude with colons before the language tag. On jess_ios15 "
+                 "both pairs matched coordinates in the Weather geocoding database to three decimal places. "
+                 "Unrecognized keys leave the coordinate columns blank. "
                  "Whether a place was saved by the user or was the device's position is not "
                  "established. Every weather-data.db found is listed as a source; one without "
                  "either table is logged. Checked on iphone11_ios17 (7 locationInfo rows, 1 "
@@ -141,6 +143,9 @@ __artifacts_v2__ = {
         "artifact_icon": "cloud",
         "sample_data": {
             "iphone11_ios17": "iOS 17.3 | 8 rows",
+            "jess_ios15": "iOS 15 | 2 rows",
+            "hill_iphone15pro_ios26": "iOS 26.3.1 | 10 rows",
+            "wilkerson_iphone16_ios26": "iOS 26.5.2 | 27 rows",
         },
     },
 }
@@ -148,6 +153,7 @@ __artifacts_v2__ = {
 
 import json
 import os
+import re
 from datetime import datetime, timedelta, timezone
 
 from scripts.ilapfuncs import (artifact_processor, does_table_exist_in_db, get_sqlite_db_records,
@@ -196,9 +202,19 @@ def _text(value):
     return '' if value is None else str(value)
 
 
+_LANGUAGE_LOCATION_ID = re.compile(
+    r'ID#languageLocationID:([+-]?[0-9]+(?:\.[0-9]+)?):([+-]?[0-9]+(?:\.[0-9]+)?)-'
+    r'[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8})*'
+)
+
+
 def _lat_lon(row_id):
-    """The first two comma-separated numbers of a row id; ('', '') when it does not start with two."""
-    parts = _text(row_id).split(',')
+    """Read the coordinates in a languageLocationID or the leading comma-separated pair."""
+    key = _text(row_id)
+    legacy = _LANGUAGE_LOCATION_ID.fullmatch(key)
+    if legacy:
+        return float(legacy[1]), float(legacy[2])
+    parts = key.split(',')
     try:
         return float(parts[0]), float(parts[1])
     except (ValueError, IndexError):

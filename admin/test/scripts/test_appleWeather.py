@@ -45,6 +45,21 @@ class WeatherDataLocationsTests(unittest.TestCase):
                                   get_relative_path=lambda p: os.path.relpath(p, self.root))
         return module.weatherDataLocations.__wrapped__(context)
 
+    def test_language_location_ids_supply_coordinates_and_keep_the_stored_id(self):
+        store = self._db('legacy', ['CREATE TABLE currentWeather (id TEXT, modified REAL, expires REAL)'])
+        ids = (
+            'ID#languageLocationID:12.125:-34.25-en-US',
+            'ID#languageLocationID:-23.75:45.125-fr',
+            'ID#unrelated:12.125:-34.25-en-US',
+            'ID#languageLocationID:12.125:unknown-en-US',
+        )
+        with sqlite3.connect(store) as db:
+            db.executemany('INSERT INTO currentWeather VALUES (?, 0, 0)', [(item,) for item in ids])
+        _, rows, _ = self._run([store])
+        self.assertEqual({row[5]: row[3:5] for row in rows},
+                         {ids[0]: (12.125, -34.25), ids[1]: (-23.75, 45.125),
+                          ids[2]: ('', ''), ids[3]: ('', '')})
+
     def test_cached_locations(self):
         store = self._db('a', [
             'CREATE TABLE locationInfo (id TEXT, modified REAL, expires REAL)',
