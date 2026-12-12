@@ -122,7 +122,6 @@ RESEARCH_HEADERS = (
     'Trailing Size', 'Trailing Hash', 'Full File Path', ('Thumbnail', 'media')
 )
 
-SALT_MAP = {}
 SQLITE_INT_MIN, SQLITE_INT_MAX = -2**63, 2**63 - 1
 
 
@@ -161,6 +160,7 @@ def read_trailing_fields(f, file_data, metadata_end, headers_read):
 @artifact_processor
 def webkit_cache_records(context):
     source_dirs = set()
+    salts_by_folder = {}
     blanked = 0
     research_mode = context.get_artifact_info().get("research_mode", False)
     data_headers = (
@@ -182,7 +182,7 @@ def webkit_cache_records(context):
             try:
                 with open(file_found, 'rb') as salt_file:
                     salt_value = salt_file.read()
-                    SALT_MAP[os.path.dirname(os.path.normpath(file_found))] = salt_value
+                    salts_by_folder[os.path.dirname(os.path.normpath(file_found))] = salt_value
             except OSError as e:
                 logfunc(f"Error reading salt file {file_found}: {str(e)}")
             continue
@@ -204,7 +204,7 @@ def webkit_cache_records(context):
                 file_data['Partition'], file_data['Partition Flag'] = read_vf(f)
                 file_data['Type'], file_data['Type Flag'] = read_vf(f)
                 file_data['URI'], file_data['URI Flag'] = read_vf(f)
-                file_data['Salt'] = SALT_MAP.get(version_dir(file_found), b'').hex()
+                file_data['Salt'] = salts_by_folder.get(version_dir(file_found), b'').hex()
                 file_data['Marker'] = struct.unpack('<i', f.read(4))[0]
                 file_data['Filename'] = f.read(20).hex()
                 file_data['Foldername'] = f.read(20).hex()

@@ -47,8 +47,6 @@ class WebKitCacheRecordsTest(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
-        module.SALT_MAP.clear()
-        self.addCleanup(module.SALT_MAP.clear)
 
     def cache(self, container, record_bytes, salt=b'12345678'):
         version = (self.root / 'private/var/mobile/Containers' / container
@@ -87,6 +85,17 @@ class WebKitCacheRecordsTest(unittest.TestCase):
         rows, _ = self.run_artifact(files)
         self.assertEqual({row['Application GUID']: row['Salt'] for row in rows},
                          {'ONE': '3131313131313131', 'TWO': ''})
+
+    def test_a_later_run_at_the_same_path_requires_its_own_readable_salt(self):
+        files = self.cache('Data/Application/ONE', _record(b'12345678'))
+        (first,), _ = self.run_artifact(files)
+        self.assertEqual(first['Salt'], '3132333435363738')
+        files[1].unlink()
+        (missing,), _ = self.run_artifact(files[:1])
+        (unreadable,), log = self.run_artifact(files)
+        self.assertEqual((missing['Salt'], unreadable['Salt']), ('', ''))
+        log.assert_called_once()
+        self.assertEqual((missing['Response Code'], unreadable['Response Code']), (200, 200))
 
     def test_sizes_outside_the_sqlite_integer_range_are_blank_and_counted(self):
         files = self.cache('Data/Application/ONE', _record(b'12345678', meta_size=2**64 - 1, body_size=2**64 - 1))
