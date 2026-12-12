@@ -4,7 +4,7 @@ __artifacts_v2__ = {
         "description": "Extracts detailed information from WebKit Network Cache record files",
         "author": "@JamesHabben, @G33KF, Claude",
         "creation_date": "2024-10-24",
-        "last_update_date": "2026-12-07",
+        "last_update_date": "2026-12-12",
         "requirements": "none",
         "category": "Browsers",
         "notes": "The cache record layout (timestamp, hash, response-code positions) was "
@@ -18,8 +18,8 @@ __artifacts_v2__ = {
                  "SQLite cannot store (outside SQLite's signed 64-bit integer range, as a size read from a "
                  "record whose layout the module does not expect) is left blank instead of failing the "
                  "whole artifact; the log counts the records with a blanked cell. When the metadata size "
-                 "points past the end of the file, the trailing fields (Response Code and the fields after "
-                 "it) are left blank rather than read from the bytes that follow. Salt is the salt file of the record's own NetworkCache "
+                 "points past the end of the file, Response Code and the remaining metadata fields stay blank. "
+                 "An image stored in a separate body file can still be linked. Salt comes from the record's own NetworkCache "
                  "Version folder, so records of app groups and extensions get theirs too; it is blank "
                  "when that folder has none.",
         "paths": (
@@ -30,21 +30,21 @@ __artifacts_v2__ = {
         "research_mode": False,
         "artifact_icon": "archive",
         "sample_data": {
-            "ctf2020_ios12": "iOS 12.4 | 12634 rows",
-            "dexter_ios18": "iOS 18.3.2 | 4608 rows",
-            "felix_ios17": "iOS 17.6.1 | 968 rows",
-            "fsfull002_ios17": "iOS 17.1 | com.apple.mobilesafari, Instagram 282.0, Text Me - Phone Call + Texting 3.35.9 | 310 rows",
-            "hc_ios18_7": "iOS 18.7.8 | 3286 rows",
-            "iphone11_ios17": "iOS 17.3 | 4382 rows",
-            "iphone12_ios18": "iOS 18.7 | 1563 rows",
-            "iphone14plus_ios18": "iOS 18.0 | 615 rows",
-            "otto_ios17": "iOS 17.5.1 | 4631 rows",
-            "abe_ios16": "iOS 16.5 | 10059 rows",
-            "felix23_ios16": "iOS 16.5 | 822 rows",
+            "ctf2020_ios12": "iOS 12.4 | 12550 rows",
+            "dexter_ios18": "iOS 18.3.2 | 4564 rows",
+            "felix_ios17": "iOS 17.6.1 | 948 rows",
+            "fsfull002_ios17": "iOS 17.1 | com.apple.mobilesafari, Instagram 282.0, Text Me - Phone Call + Texting 3.35.9 | 304 rows",
+            "hc_ios18_7": "iOS 18.7.8 | 3245 rows",
+            "iphone11_ios17": "iOS 17.3 | 4320 rows",
+            "iphone12_ios18": "iOS 18.7 | 1544 rows",
+            "iphone14plus_ios18": "iOS 18.0 | 603 rows",
+            "otto_ios17": "iOS 17.5.1 | 4579 rows",
+            "abe_ios16": "iOS 16.5 | 9966 rows",
+            "felix23_ios16": "iOS 16.5 | 810 rows",
             "hickman_ios13": "iOS 13.3.1 | 1647 rows",
             "hickman_ios14": "iOS 14.3 | 1026 rows",
-            "jess_ios15": "iOS 15.0.2 | 2114 rows",
-            "magnet_ios16": "iOS 16.1.1 | 1189 rows",
+            "jess_ios15": "iOS 15.0.2 | 2096 rows",
+            "magnet_ios16": "iOS 16.1.1 | 1171 rows",
         } # Set to True to include all fields
     }
 }
@@ -133,6 +133,31 @@ def sqlite_fit(value):
     return value
 
 
+def read_trailing_fields(f, file_data, metadata_end, headers_read):
+    """Read the trailing fields and leave the stream at the inline body."""
+    if headers_read:
+        remaining_bytes = metadata_end - f.tell() - 20
+        other_trailing_data = f.read(remaining_bytes)
+    else:
+        f.seek(metadata_end - 92)
+        other_trailing_data = f.read(72)
+
+    # Extract response code and unknown bytes from trailing data
+    file_data['Response Code'] = struct.unpack('<H', other_trailing_data[:2])[0]
+    file_data['U1'] = other_trailing_data[2]
+    file_data['U2'] = other_trailing_data[3]
+    file_data['U3'] = other_trailing_data[4:11].hex()
+    file_data['U4'] = other_trailing_data[11]
+    file_data['U5'] = other_trailing_data[12:19].hex()
+    file_data['U6'] = other_trailing_data[19]
+    file_data['U7'] = other_trailing_data[20:27].hex()
+    file_data['U8'] = other_trailing_data[27]
+    file_data['Other Trailing Data'] = f'"{other_trailing_data[28:].hex()}"'
+    file_data['Trailing Size'] = len(other_trailing_data)
+
+    file_data['Trailing Hash'] = f.read(20).hex()
+
+
 @artifact_processor
 def webkit_cache_records(context):
     source_dirs = set()
@@ -151,6 +176,8 @@ def webkit_cache_records(context):
     )
 
     for file_found in sorted(context.get_files_found(), key=lambda p: not p.endswith('salt')):
+        if os.path.isdir(file_found):
+            continue
         if file_found.endswith('salt'):
             try:
                 with open(file_found, 'rb') as salt_file:
@@ -237,39 +264,19 @@ def webkit_cache_records(context):
                     file_data['Has Cookie'] = 'Unknown'
                     headers_read = False
 
-                # Read trailing data
-                if headers_read:
-                    remaining_bytes = file_data['Meta Size'] + start_of_meta_pos - f.tell() - 20
-                    if start_of_meta_pos + file_data['Meta Size'] > os.fstat(f.fileno()).st_size:  # the declared metadata end
-                        raise ValueError('the metadata size points past the end of the file')
-                    other_trailing_data = f.read(remaining_bytes)
-                else:
-                    f.seek(start_of_meta_pos + file_data['Meta Size'] - 92)
-                    other_trailing_data = f.read(72)
-
-                # Extract response code and unknown bytes from trailing data
-                file_data['Response Code'] = struct.unpack('<H', other_trailing_data[:2])[0]
-                file_data['U1'] = other_trailing_data[2]
-                file_data['U2'] = other_trailing_data[3]
-                file_data['U3'] = other_trailing_data[4:11].hex()
-                file_data['U4'] = other_trailing_data[11]
-                file_data['U5'] = other_trailing_data[12:19].hex()
-                file_data['U6'] = other_trailing_data[19]
-                file_data['U7'] = other_trailing_data[20:27].hex()
-                file_data['U8'] = other_trailing_data[27]
-                file_data['Other Trailing Data'] = f'"{other_trailing_data[28:].hex()}"'
-                file_data['Trailing Size'] = len(other_trailing_data)
-
-                file_data['Trailing Hash'] = f.read(20).hex()
+                metadata_end = start_of_meta_pos + file_data['Meta Size']
+                complete_metadata = metadata_end <= os.fstat(f.fileno()).st_size
+                if complete_metadata:
+                    read_trailing_fields(f, file_data, metadata_end, headers_read)
 
                 if file_data['Content Type'].startswith('image/'):
-                    if file_data['Is Body Inline'] == 'Yes':
+                    if file_data['Is Body Inline'] == 'Yes' and complete_metadata:
                         file_data['Thumbnail'] = check_in_embedded_media(file_found,
                                                                          f.read(),
                                                                          name=file_data['URI'].split('/')[-1],
                                                                          force_type=file_data['Content Type'],
                                                                          force_extension=file_data['URI'].split('.')[-1])
-                    else:
+                    elif file_data['Is Body Inline'] == 'No':
                         file_data['Thumbnail'] = check_in_media(file_found+"-blob",
                                                                name=file_data['URI'].split('/')[-1],
                                                                force_type=file_data['Content Type'],

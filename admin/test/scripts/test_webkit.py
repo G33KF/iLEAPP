@@ -21,11 +21,12 @@ def _string(value):
     return struct.pack('<I', len(data)) + b'\x01' + data
 
 
-def _record(salt, meta_size=None, body_size=None, meta_short=None, meta_over=None):
+def _record(salt, meta_size=None, body_size=None, meta_short=None, meta_over=None,
+            header_count=0, content_type='text/plain', inline=True):
     body = b'body'
-    response = b'\0' + _string('https://example.invalid/a.txt') + _string('text/plain')
+    response = b'\0' + _string('https://example.invalid/a.txt') + _string(content_type)
     response += struct.pack('<q', len(body)) + _string(None) + _string('') + _string('HTTP/1.1')
-    response += struct.pack('<Q', 0) + struct.pack('<H', 200) + b'\0' * 60
+    response += struct.pack('<Q', header_count) + struct.pack('<H', 200) + b'\0' * 60
     record = struct.pack('<I', 16) + _string('example.invalid') + _string('Resource')
     record += _string('https://example.invalid/a.txt') + _string(None)
     record += b'K' * 20 + b'P' * 20 + struct.pack('<d', 1700000000.0)
@@ -37,7 +38,7 @@ def _record(salt, meta_size=None, body_size=None, meta_short=None, meta_over=Non
     record += struct.pack('<Q', len(response) if meta_size is None else meta_size)
     record += hashlib.sha1(salt + body).digest()
     record += struct.pack('<Q', len(body) if body_size is None else body_size)
-    return record + b'\x01' + b'C' * 20 + response + body
+    return record + bytes([inline]) + b'C' * 20 + response + body
 
 
 class WebKitCacheRecordsTest(unittest.TestCase):
@@ -120,6 +121,26 @@ class WebKitCacheRecordsTest(unittest.TestCase):
     def test_a_metadata_end_a_few_bytes_past_the_end_of_the_file_leaves_the_trailing_fields_blank(self):
         row = self.research_row(self.cache('Data/Application/ONE', _record(b'12345678', meta_over=10)))
         self.assertEqual((row['Response Code'], row['Other Trailing Data'], row['Trailing Size']), ('', '', ''))
+
+    def test_archive_directory_is_skipped_and_an_empty_record_keeps_its_row(self):
+        files = self.cache('Data/Application/ONE', b'')
+        rows, _ = self.run_artifact([files[0].parent, *files])
+        self.assertEqual([row['File'] for row in rows], ['RECORD'])
+
+    def test_truncated_metadata_leaves_fallback_fields_blank(self):
+        files = self.cache('Data/Application/ONE', _record(b'12345678', meta_over=1, header_count=101))
+        row = self.research_row(files)
+        self.assertEqual(row['HTTP Headers'], 'Skipped due to high header count')
+        self.assertEqual((row['Response Code'], row['Trailing Size']), ('', ''))
+
+    def test_truncated_metadata_keeps_an_independent_image_attachment(self):
+        files = self.cache('Data/Application/ONE', _record(b'12345678', meta_over=1,
+                                                           content_type='image/png', inline=False))
+        with mock.patch.object(module, 'check_in_media', return_value='image reference') as media:
+            row = self.research_row(files)
+        self.assertEqual(row['Response Code'], '')
+        self.assertEqual(row['Thumbnail'], 'image reference')
+        self.assertEqual(media.call_args.args[0], str(files[0]) + '-blob')
 
     def test_author_keeps_the_original_credit(self):
         self.assertEqual(module.__artifacts_v2__['webkit_cache_records']['author'], '@JamesHabben, @G33KF, Claude')
